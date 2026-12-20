@@ -586,7 +586,8 @@ public class TestUtf8 {
         // 'A', U+1F600 (encoded with 4 bytes), 'B'
         byte[] input = new byte[] { (byte) 0x41, (byte) 0xF0, (byte) 0x9F,
                 (byte) 0x98, (byte) 0x80, (byte) 0x42 };
-        String expected = "A😀B";
+        String expected =
+                "A" + new String(Character.toChars(0x1F600)) + "B";
 
         ByteBuffer bb;
         if (direct) {
