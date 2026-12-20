@@ -16,6 +16,9 @@
  */
 package org.apache.coyote.http2;
 
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -103,5 +106,35 @@ public class TestHttp2Timeouts extends Http2TestBase {
         parser.readFrame(false);
 
         Assert.assertEquals("3-RST-[11]\n", output.getTrace());
+    }
+
+
+    /*
+     * The stream window is large enough for the whole response but the client
+     * never increases the connection window. Once the connection window is
+     * exhausted the server must not wait indefinitely for an allocation
+     * (CVE-2019-10072). The connection is closed once the (connection) write
+     * timeout expires.
+     */
+    @Test
+    public void testClientWithEmptyConnectionWindow() throws Exception {
+        sendSettings(0, false, new SettingValue(Setting.INITIAL_WINDOW_SIZE.getId(), 1024 * 1024));
+        sendLargeGetRequest(3);
+
+        long start = System.nanoTime();
+        try {
+            while (true) {
+                parser.readFrame(true);
+                output.clearTrace();
+            }
+        } catch (SocketTimeoutException ste) {
+            Assert.fail("The server did not close the connection after the connection window was exhausted");
+        } catch (IOException ioe) {
+            // Expected. The server closed the connection.
+        }
+        long durationMillis = (System.nanoTime() - start) / 1000000;
+        // Write timeout is 6000ms. Allow plenty of margin for slow CI systems
+        // but much less than the 30000ms client socket timeout.
+        Assert.assertTrue("Connection closed after [" + durationMillis + "]ms", durationMillis < 20000);
     }
 }
