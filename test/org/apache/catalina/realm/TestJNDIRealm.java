@@ -20,9 +20,12 @@ import java.lang.reflect.Field;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
+import java.util.Hashtable;
 
+import javax.naming.AuthenticationException;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.directory.Attributes;
 import javax.naming.directory.BasicAttributes;
 import javax.naming.directory.DirContext;
 import javax.naming.directory.InitialDirContext;
@@ -51,6 +54,10 @@ public class TestJNDIRealm {
     private static final String NONCE = "test-nonce";
     private static final String HA2 = "test-md5a2";
     public static final String USER_PASSWORD_ATTR = "test-pwd";
+
+    private static final String USER_PATTERN = "cn={0},ou=people";
+    private static final String USER_DN = "cn=" + USER + ",ou=people";
+    private static final String AUTHENTICATION_GSSAPI = "GSSAPI";
 
     private static MessageDigest md5Helper;
 
@@ -107,6 +114,91 @@ public class TestJNDIRealm {
         // THEN
         Assert.assertTrue(principal instanceof GenericPrincipal);
         Assert.assertEquals(ha1(), ((GenericPrincipal)principal).getPassword());
+    }
+
+
+    /*
+     * HttpServletRequest.login(String, String) with authentication="GSSAPI"
+     * must validate the provided password with a bind as the user rather than
+     * with a GSSAPI SASL bind that ignores it.
+     */
+    @Test
+    public void testAuthenticateGssapiBindAsUserInvalidPassword() throws Exception {
+        // GIVEN
+        TesterGssapiDirContext dirContext = new TesterGssapiDirContext();
+        JNDIRealm realm = buildGssapiRealm(dirContext);
+
+        // WHEN
+        Principal principal = realm.authenticate(USER, "wrong-password");
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertFalse(AUTHENTICATION_GSSAPI.equals(dirContext.getBindAuthentication()));
+        Assert.assertNull(principal);
+        assertGssapiEnvironmentRestored(dirContext);
+    }
+
+
+    @Test
+    public void testAuthenticateGssapiBindAsUserValidPassword() throws Exception {
+        // GIVEN
+        TesterGssapiDirContext dirContext = new TesterGssapiDirContext();
+        JNDIRealm realm = buildGssapiRealm(dirContext);
+
+        // WHEN
+        Principal principal = realm.authenticate(USER, PASSWORD);
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertFalse(AUTHENTICATION_GSSAPI.equals(dirContext.getBindAuthentication()));
+        Assert.assertTrue(principal instanceof GenericPrincipal);
+        Assert.assertEquals(USER, principal.getName());
+        assertGssapiEnvironmentRestored(dirContext);
+    }
+
+
+    @Test
+    public void testBindAsUserGssapiInvalidPassword() throws Exception {
+        // GIVEN
+        TesterGssapiDirContext dirContext = new TesterGssapiDirContext();
+        JNDIRealm realm = buildGssapiRealm(dirContext);
+        JNDIRealm.User user = new JNDIRealm.User(USER, USER_DN, null, null, null);
+
+        // WHEN
+        boolean validated = realm.bindAsUser(dirContext, user, "wrong-password");
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertFalse(validated);
+        assertGssapiEnvironmentRestored(dirContext);
+    }
+
+
+    private JNDIRealm buildGssapiRealm(DirContext dirContext) throws NoSuchFieldException,
+            IllegalAccessException, LifecycleException {
+        Context context = new TesterContext();
+        JNDIRealm realm = new JNDIRealm();
+        realm.setContainer(context);
+        realm.setAuthentication(AUTHENTICATION_GSSAPI);
+        realm.setUserPattern(USER_PATTERN);
+
+        Field field = JNDIRealm.class.getDeclaredField("context");
+        field.setAccessible(true);
+        field.set(realm, dirContext);
+
+        realm.start();
+
+        return realm;
+    }
+
+
+    private void assertGssapiEnvironmentRestored(TesterGssapiDirContext dirContext)
+            throws NamingException {
+        Hashtable<?,?> environment = dirContext.getEnvironment();
+        Assert.assertEquals(AUTHENTICATION_GSSAPI,
+                environment.get(javax.naming.Context.SECURITY_AUTHENTICATION));
+        Assert.assertFalse(environment.containsKey(javax.naming.Context.SECURITY_PRINCIPAL));
+        Assert.assertFalse(environment.containsKey(javax.naming.Context.SECURITY_CREDENTIALS));
     }
 
 
@@ -170,5 +262,66 @@ public class TestJNDIRealm {
     private String ha1() {
         String a1 = USER + ":" + REALM + ":" + PASSWORD;
         return MD5Encoder.encode(md5Helper.digest(a1.getBytes()));
+    }
+
+
+    /*
+     * Simulates the bind performed by the JNDI LDAP provider. A GSSAPI SASL
+     * bind uses the Kerberos credentials of the server and ignores the
+     * configured principal and credentials, so it always succeeds. Any other
+     * bind validates the configured principal and credentials.
+     */
+    private static class TesterGssapiDirContext extends InitialDirContext {
+
+        private final Hashtable<String,Object> environment = new Hashtable<>();
+        private volatile boolean bound = false;
+        private volatile Object bindAuthentication = null;
+
+        TesterGssapiDirContext() throws NamingException {
+            super(true);
+            // As configured by JNDIRealm.getDirectoryContextEnvironment()
+            environment.put(javax.naming.Context.SECURITY_AUTHENTICATION, AUTHENTICATION_GSSAPI);
+        }
+
+        public boolean isBound() {
+            return bound;
+        }
+
+        public Object getBindAuthentication() {
+            return bindAuthentication;
+        }
+
+        @Override
+        public Hashtable<?,?> getEnvironment() {
+            return new Hashtable<>(environment);
+        }
+
+        @Override
+        public Object addToEnvironment(String propName, Object propVal) {
+            return environment.put(propName, propVal);
+        }
+
+        @Override
+        public Object removeFromEnvironment(String propName) {
+            return environment.remove(propName);
+        }
+
+        @Override
+        public Attributes getAttributes(String name, String[] attrIds) throws NamingException {
+            bound = true;
+            bindAuthentication = environment.get(javax.naming.Context.SECURITY_AUTHENTICATION);
+            if (!AUTHENTICATION_GSSAPI.equals(bindAuthentication)) {
+                if (!USER_DN.equals(environment.get(javax.naming.Context.SECURITY_PRINCIPAL)) ||
+                        !PASSWORD.equals(environment.get(javax.naming.Context.SECURITY_CREDENTIALS))) {
+                    throw new AuthenticationException("[LDAP: error code 49 - Invalid Credentials]");
+                }
+            }
+            return new BasicAttributes(true);
+        }
+
+        @Override
+        public void close() {
+            // NO-OP
+        }
     }
 }
