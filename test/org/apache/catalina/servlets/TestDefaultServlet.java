@@ -593,6 +593,63 @@ public class TestDefaultServlet extends TomcatBaseTest {
         tomcat.stop();
     }
 
+    /*
+     * CVE-2018-11784. A request for a directory with a URI that starts with
+     * multiple slashes must not result in a protocol relative redirect (i.e.
+     * a redirect to a different host).
+     */
+    @Test
+    public void testDirectoryRedirectNotProtocolRelative() throws Exception {
+        doTestDirectoryRedirect("//jsp", "/jsp/");
+    }
+
+    @Test
+    public void testDirectoryRedirectNotProtocolRelativeMultipleSlashes() throws Exception {
+        doTestDirectoryRedirect("////jsp", "/jsp/");
+    }
+
+    @Test
+    public void testDirectoryRedirectNotProtocolRelativeWithQueryString() throws Exception {
+        doTestDirectoryRedirect("//jsp?a=b", "/jsp/?a=b");
+    }
+
+    @Test
+    public void testDirectoryRedirect() throws Exception {
+        doTestDirectoryRedirect("/jsp", "/jsp/");
+    }
+
+    private void doTestDirectoryRedirect(String uri, String expectedLocation) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File("test/webapp");
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+        Tomcat.addServlet(ctxt, "default", new DefaultServlet());
+        ctxt.addServletMappingDecoded("/", "default");
+
+        tomcat.start();
+
+        // Raw request so the leading slashes are sent as-is
+        TestCustomErrorClient client = new TestCustomErrorClient(getPort());
+        client.setRequest(new String[] {
+                "GET " + uri + " HTTP/1.1" + CRLF +
+                "Host: localhost" + CRLF +
+                "Connection: close" + CRLF +
+                CRLF });
+        client.connect();
+        client.processRequest(false);
+
+        Assert.assertTrue(client.getResponseLine(), client.isResponse302());
+        String location = null;
+        for (String header : client.getResponseHeaders()) {
+            if (header.toLowerCase(Locale.ENGLISH).startsWith("location:")) {
+                location = header.substring("location:".length()).trim();
+            }
+        }
+        Assert.assertNotNull(client.getResponseHeaders().toString(), location);
+        Assert.assertFalse(location, location.startsWith("//"));
+        Assert.assertEquals(expectedLocation, location);
+    }
+
     public static int getUrl(String path, ByteChunk out,
             Map<String, List<String>> resHead) throws IOException {
         out.recycle();
