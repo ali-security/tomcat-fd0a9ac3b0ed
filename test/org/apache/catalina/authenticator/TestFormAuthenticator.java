@@ -26,6 +26,7 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -33,7 +34,9 @@ import static org.junit.Assert.fail;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Session;
 import org.apache.catalina.Valve;
+import org.apache.catalina.session.StandardSession;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.TesterMapRealm;
 import org.apache.catalina.startup.TesterServlet;
@@ -312,6 +315,50 @@ public class TestFormAuthenticator extends TomcatBaseTest {
     @Test
     public void testSessionIdChangedOnLoginSubmitNoCache() throws Exception {
         doTestSessionIdChangedOnLoginSubmit(false);
+    }
+
+
+    /*
+     * CVE-2023-41080: a request saved by the ROOT web application for a URI
+     * such as //attacker.example/ must not be used as a protocol relative
+     * redirect (which the browser would follow to attacker.example) once the
+     * user has logged in.
+     */
+    @Test
+    public void testSavedRequestUrlNotProtocolRelative() {
+        assertEquals("/evil.example/protected",
+                doTestSavedRequestUrl("//evil.example/protected", null));
+    }
+
+
+    @Test
+    public void testSavedRequestUrlNotProtocolRelativeManySlashes() {
+        assertEquals("/evil.example/protected?a=b",
+                doTestSavedRequestUrl("////evil.example/protected", "a=b"));
+    }
+
+
+    @Test
+    public void testSavedRequestUrlOnlySlashes() {
+        assertEquals("/", doTestSavedRequestUrl("///", null));
+    }
+
+
+    @Test
+    public void testSavedRequestUrlUnchanged() {
+        assertEquals("/examples/protected?a=b",
+                doTestSavedRequestUrl("/examples/protected", "a=b"));
+    }
+
+
+    private String doTestSavedRequestUrl(String requestURI,
+            String queryString) {
+        SavedRequest saved = new SavedRequest();
+        saved.setRequestURI(requestURI);
+        saved.setQueryString(queryString);
+        Session session = new StandardSession(null);
+        session.setNote(Constants.FORM_REQUEST_NOTE, saved);
+        return new FormAuthenticator().savedRequestURL(session);
     }
 
 
