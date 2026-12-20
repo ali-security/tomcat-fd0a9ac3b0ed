@@ -154,6 +154,7 @@ public final class Request {
     private long bytesRead=0;
     // Time of the request - useful to avoid repeated calls to System.currentTime
     private long startTime = -1;
+    private volatile long threadId = 0;
     private int available = 0;
 
     private final RequestInfo reqProcessorMX=new RequestInfo(this);
@@ -665,6 +666,31 @@ public final class Request {
 
 
     // -------------------- Recycling --------------------
+
+
+    /**
+     * Set the request thread ID to the current thread.
+     */
+    public void setRequestThread() {
+        threadId = Thread.currentThread().getId();
+    }
+
+
+    /**
+     * Clear the request thread ID.
+     */
+    public void clearRequestThread() {
+        threadId = 0;
+    }
+
+
+    /**
+     * @return {@code true} if the current thread is the thread processing
+     *         this request
+     */
+    public boolean isRequestThread() {
+        return Thread.currentThread().getId() == threadId;
+    }
 
 
     public void recycle() {
