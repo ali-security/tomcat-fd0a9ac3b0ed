@@ -20,9 +20,9 @@ import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -759,7 +759,7 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
          * connection. Keying on the socket could then associate a Processor
          * with the wrong connection.
          */
-        private final Map<SocketWrapperBase<S>,Processor> connections = new ConcurrentHashMap<>();
+        private final ConcurrentMap<SocketWrapperBase<S>,Processor> connections = new ConcurrentHashMap<>();
         private final RecycledProcessors recycledProcessors = new RecycledProcessors(this);
 
         public ConnectionHandler(AbstractProtocol<S> proto) {
@@ -798,7 +798,11 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
 
             S socket = wrapper.getSocket();
 
-            Processor processor = connections.get(wrapper);
+            // We take complete ownership of the Processor inside of this method to ensure
+            // no other thread can release it while we're using it. Whatever processor is
+            // held by this variable will be associated with the SocketWrapper before this
+            // method returns.
+            Processor processor = connections.remove(wrapper);
             if (getLog().isDebugEnabled()) {
                 getLog().debug(sm.getString("abstractConnectionHandler.connectionsGet",
                         processor, socket));
@@ -811,6 +815,11 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
             if (SocketEvent.TIMEOUT == status && (processor == null ||
                     !processor.isAsync() || !processor.checkAsyncTimeoutGeneration())) {
                 // This is effectively a NO-OP
+                if (processor != null) {
+                    // The processor was taken above. Hand it back so it stays
+                    // associated with the connection.
+                    associate(wrapper, processor);
+                }
                 return SocketState.OPEN;
             }
 
@@ -877,9 +886,6 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
                 processor.setSslSupport(
                         wrapper.getSslSupport(getProtocol().getClientCertProvider()));
 
-                // Associate the processor with the connection
-                connections.put(wrapper, processor);
-
                 SocketState state = SocketState.CLOSED;
                 do {
                     state = processor.process(wrapper, status);
@@ -899,7 +905,8 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
                                 release(processor);
                                 // Create the upgrade processor
                                 processor = upgradeProtocol.getProcessor(wrapper, getProtocol().getAdapter());
-                                // Associate with the processor with the connection
+                                // Associate with the processor with the connection, as
+                                // for any other upgrade (see below)
                                 connections.put(wrapper, processor);
                             } else {
                                 if (getLog().isDebugEnabled()) {
@@ -922,7 +929,11 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
                             }
                             // Mark the connection as upgraded
                             wrapper.setUpgraded(true);
-                            // Associate with the processor with the connection
+                            // Associate with the processor with the connection. The
+                            // upgrade handler's init() below may block on I/O (HTTP/2
+                            // reads the client preface there), so pause() and
+                            // release(SocketWrapperBase) have to be able to reach the
+                            // processor while it runs.
                             connections.put(wrapper, processor);
                             // Initialise the upgrade handler (which may trigger
                             // some IO using the new protocol which is why the lines
@@ -955,8 +966,9 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
                 } else if (state == SocketState.OPEN) {
                     // In keep-alive but between requests. OK to recycle
                     // processor. Continue to poll for the next request.
-                    connections.remove(wrapper);
+                    connections.remove(wrapper, processor);
                     release(processor);
+                    processor = null;
                     wrapper.registerReadInterest();
                 } else if (state == SocketState.SENDFILE) {
                     // Sendfile in progress. If it fails, the socket will be
@@ -979,8 +991,8 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
                 } else {
                     // Connection closed. OK to recycle the processor. Upgrade
                     // processors are not recycled.
-                    connections.remove(wrapper);
-                    if (processor.isUpgrade()) {
+                    connections.remove(wrapper, processor);
+                    if (processor != null && processor.isUpgrade()) {
                         UpgradeToken upgradeToken = processor.getUpgradeToken();
                         HttpUpgradeHandler httpUpgradeHandler = upgradeToken.getHttpUpgradeHandler();
                         InstanceManager instanceManager = upgradeToken.getInstanceManager();
@@ -1003,6 +1015,11 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
                     } else {
                         release(processor);
                     }
+                    processor = null;
+                }
+
+                if (processor != null) {
+                    associate(wrapper, processor);
                 }
                 return state;
             } catch(java.net.SocketException e) {
@@ -1034,9 +1051,27 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
 
             // Make sure socket/processor is removed from the list of current
             // connections
-            connections.remove(wrapper);
+            if (processor != null) {
+                connections.remove(wrapper, processor);
+            }
             release(processor);
             return SocketState.CLOSED;
+        }
+
+
+        /*
+         * Associates the processor - which the calling thread owns - with the
+         * connection again so it is used for the next event on the connection.
+         * Unlike a field on the socket wrapper, the connections map outlives
+         * the connection. If the connection was closed (and therefore released
+         * by the endpoint) while this thread owned the processor, release the
+         * processor now so that it is not retained.
+         */
+        private void associate(SocketWrapperBase<S> wrapper, Processor processor) {
+            connections.put(wrapper, processor);
+            if (wrapper.isClosed()) {
+                release(wrapper);
+            }
         }
 
 
@@ -1067,7 +1102,9 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler,
 
         /**
          * Expected to be used by the handler once the processor is no longer
-         * required.
+         * required. Care must be taken to ensure that this method is only
+         * called once per processor, after the request processing has
+         * completed.
          *
          * @param processor Processor being released (that was associated with
          *                  the socket)
