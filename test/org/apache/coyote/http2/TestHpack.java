@@ -143,6 +143,74 @@ public class TestHpack {
     }
 
 
+    /*
+     * Data from a string that failed to decode must not be included in a
+     * subsequently decoded (non-Huffman encoded) header name or value.
+     */
+    @Test
+    public void testNoDataLeakAfterDecodeFailureLiteral() throws Exception {
+        MimeHeaders headers = new MimeHeaders();
+        HpackDecoder decoder = createDecoderAfterDecodeFailure(headers);
+
+        // Literal Header Field without Indexing - New Name. Neither the name
+        // nor the value is Huffman encoded.
+        ByteBuffer input = ByteBuffer.wrap(new byte[] { 0x00, 0x01, 'x', 0x01, 'y' });
+        decoder.decode(input);
+
+        Assert.assertEquals(1, headers.size());
+        Assert.assertEquals("y", headers.getHeader("x"));
+    }
+
+
+    /*
+     * Data from a string that failed to decode must not be included in a
+     * subsequently decoded (Huffman encoded) header name or value.
+     */
+    @Test
+    public void testNoDataLeakAfterDecodeFailureHuffman() throws Exception {
+        MimeHeaders headers = new MimeHeaders();
+        HpackDecoder decoder = createDecoderAfterDecodeFailure(headers);
+
+        // The header that failed to decode was not added to the decoder's
+        // dynamic table so use a new encoder to keep the tables in sync.
+        MimeHeaders headers2 = new MimeHeaders();
+        headers2.setValue("header2").setString("value2");
+        ByteBuffer output = ByteBuffer.allocate(512);
+        HpackEncoder encoder = new HpackEncoder();
+        encoder.encode(headers2, output);
+        output.flip();
+        decoder.decode(output);
+
+        Assert.assertEquals(1, headers.size());
+        Assert.assertEquals("value2", headers.getHeader("header2"));
+    }
+
+
+    private HpackDecoder createDecoderAfterDecodeFailure(MimeHeaders headers) throws Exception {
+        MimeHeaders headers1 = new MimeHeaders();
+        headers1.setValue("X-test").setString("foobar");
+        ByteBuffer output = ByteBuffer.allocate(512);
+        HpackEncoder encoder = new HpackEncoder();
+        encoder.encode(headers1, output);
+        // Hack the output buffer to extend the EOS marker for the header value
+        // by another byte. The value is decoded before the excessive padding
+        // is detected.
+        output.array()[7] = (byte) -122;
+        output.put((byte) -1);
+        output.flip();
+        HpackDecoder decoder = new HpackDecoder();
+        decoder.setHeaderEmitter(new HeadersListener(headers));
+        try {
+            decoder.decode(output);
+            Assert.fail("Excessive padding not detected");
+        } catch (HpackException expected) {
+            // Expected
+        }
+        Assert.assertEquals(0, headers.size());
+        return decoder;
+    }
+
+
     private void doTestHeaderValueBug60451(String filename) throws HpackException {
         String headerName = "Content-Disposition";
         String headerValue = "attachment;filename=\"" + filename + "\"";
