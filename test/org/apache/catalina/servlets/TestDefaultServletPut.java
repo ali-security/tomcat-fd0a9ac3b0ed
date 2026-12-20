@@ -178,6 +178,49 @@ public class TestDefaultServletPut extends TomcatBaseTest {
     }
 
 
+    /*
+     * CVE-2017-12617: a PUT to a path with a trailing '/' must not create a
+     * file with the name before the '/' (e.g. a JSP that would then be
+     * executed by a subsequent request).
+     */
+    @Test
+    public void testPutTrailingSlashDoesNotCreateFile() throws Exception {
+        startTomcat();
+
+        String jsp = "<% out.println(\"CVE-2017-12617\"); %>";
+        int rc = put("/evil.jsp/", null, jsp, Integer.toString(jsp.length()));
+
+        Assert.assertEquals(HttpServletResponse.SC_CONFLICT, rc);
+        Assert.assertFalse(new File(tempDocBase, "evil.jsp").exists());
+    }
+
+
+    /*
+     * CVE-2017-12617: a PUT to a path with a trailing '/' must not overwrite
+     * an existing file with the name before the '/'.
+     */
+    @Test
+    public void testPutTrailingSlashDoesNotOverwriteFile() throws Exception {
+        String original = "<% out.println(\"original\"); %>";
+        File existing = new File(tempDocBase, "existing.jsp");
+        Files.write(existing.toPath(), original.getBytes(StandardCharsets.ISO_8859_1));
+
+        startTomcat();
+
+        String jsp = "<% out.println(\"CVE-2017-12617\"); %>";
+        int rc = put("/existing.jsp/", null, jsp, Integer.toString(jsp.length()));
+
+        Assert.assertEquals(HttpServletResponse.SC_CONFLICT, rc);
+        Assert.assertEquals(original, new String(Files.readAllBytes(existing.toPath()),
+                StandardCharsets.ISO_8859_1));
+
+        // The file must not be accessible via the path with a trailing '/'
+        ByteChunk responseBody = new ByteChunk();
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, getUrl("http://localhost:" +
+                getPort() + "/existing.jsp/", responseBody, null));
+    }
+
+
     private void startTomcat() throws Exception {
         File dir = new File(tempDocBase, "dir");
         Assert.assertTrue(dir.mkdirs() || dir.isDirectory());
