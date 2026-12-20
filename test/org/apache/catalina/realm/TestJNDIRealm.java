@@ -58,6 +58,9 @@ public class TestJNDIRealm {
     private static final String USER_PATTERN = "cn={0},ou=people";
     private static final String USER_DN = "cn=" + USER + ",ou=people";
     private static final String AUTHENTICATION_GSSAPI = "GSSAPI";
+    private static final String AUTHENTICATION_EXTERNAL = "EXTERNAL";
+    private static final String AUTHENTICATION_NONE = "none";
+    private static final String AUTHENTICATION_SIMPLE = "simple";
 
     private static MessageDigest md5Helper;
 
@@ -125,43 +128,43 @@ public class TestJNDIRealm {
     @Test
     public void testAuthenticateGssapiBindAsUserInvalidPassword() throws Exception {
         // GIVEN
-        TesterGssapiDirContext dirContext = new TesterGssapiDirContext();
-        JNDIRealm realm = buildGssapiRealm(dirContext);
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_GSSAPI);
+        JNDIRealm realm = buildBindRealm(dirContext);
 
         // WHEN
         Principal principal = realm.authenticate(USER, "wrong-password");
 
         // THEN
         Assert.assertTrue(dirContext.isBound());
-        Assert.assertFalse(AUTHENTICATION_GSSAPI.equals(dirContext.getBindAuthentication()));
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
         Assert.assertNull(principal);
-        assertGssapiEnvironmentRestored(dirContext);
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_GSSAPI);
     }
 
 
     @Test
     public void testAuthenticateGssapiBindAsUserValidPassword() throws Exception {
         // GIVEN
-        TesterGssapiDirContext dirContext = new TesterGssapiDirContext();
-        JNDIRealm realm = buildGssapiRealm(dirContext);
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_GSSAPI);
+        JNDIRealm realm = buildBindRealm(dirContext);
 
         // WHEN
         Principal principal = realm.authenticate(USER, PASSWORD);
 
         // THEN
         Assert.assertTrue(dirContext.isBound());
-        Assert.assertFalse(AUTHENTICATION_GSSAPI.equals(dirContext.getBindAuthentication()));
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
         Assert.assertTrue(principal instanceof GenericPrincipal);
         Assert.assertEquals(USER, principal.getName());
-        assertGssapiEnvironmentRestored(dirContext);
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_GSSAPI);
     }
 
 
     @Test
     public void testBindAsUserGssapiInvalidPassword() throws Exception {
         // GIVEN
-        TesterGssapiDirContext dirContext = new TesterGssapiDirContext();
-        JNDIRealm realm = buildGssapiRealm(dirContext);
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_GSSAPI);
+        JNDIRealm realm = buildBindRealm(dirContext);
         JNDIRealm.User user = new JNDIRealm.User(USER, USER_DN, null, null, null);
 
         // WHEN
@@ -169,17 +172,119 @@ public class TestJNDIRealm {
 
         // THEN
         Assert.assertTrue(dirContext.isBound());
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
         Assert.assertFalse(validated);
-        assertGssapiEnvironmentRestored(dirContext);
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_GSSAPI);
     }
 
 
-    private JNDIRealm buildGssapiRealm(DirContext dirContext) throws NoSuchFieldException,
+    /*
+     * HttpServletRequest.login(String, String) with a SASL mechanism other
+     * than GSSAPI (here EXTERNAL, which authenticates with the TLS client
+     * certificate of the server) must validate the provided password with a
+     * simple bind as the user rather than with a SASL bind that ignores it.
+     */
+    @Test
+    public void testAuthenticateExternalBindAsUserInvalidPassword() throws Exception {
+        // GIVEN
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_EXTERNAL);
+        JNDIRealm realm = buildBindRealm(dirContext);
+
+        // WHEN
+        Principal principal = realm.authenticate(USER, "wrong-password");
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
+        Assert.assertNull(principal);
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_EXTERNAL);
+    }
+
+
+    @Test
+    public void testAuthenticateExternalBindAsUserValidPassword() throws Exception {
+        // GIVEN
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_EXTERNAL);
+        JNDIRealm realm = buildBindRealm(dirContext);
+
+        // WHEN
+        Principal principal = realm.authenticate(USER, PASSWORD);
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
+        Assert.assertTrue(principal instanceof GenericPrincipal);
+        Assert.assertEquals(USER, principal.getName());
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_EXTERNAL);
+    }
+
+
+    @Test
+    public void testBindAsUserExternalInvalidPassword() throws Exception {
+        // GIVEN
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_EXTERNAL);
+        JNDIRealm realm = buildBindRealm(dirContext);
+        JNDIRealm.User user = new JNDIRealm.User(USER, USER_DN, null, null, null);
+
+        // WHEN
+        boolean validated = realm.bindAsUser(dirContext, user, "wrong-password");
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
+        Assert.assertFalse(validated);
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_EXTERNAL);
+    }
+
+
+    /*
+     * With authentication="none" the JNDI LDAP provider performs an anonymous
+     * bind that ignores the configured principal and credentials so the bind
+     * as the user must not use it.
+     */
+    @Test
+    public void testAuthenticateNoneBindAsUserInvalidPassword() throws Exception {
+        // GIVEN
+        TesterBindDirContext dirContext = new TesterBindDirContext(AUTHENTICATION_NONE);
+        JNDIRealm realm = buildBindRealm(dirContext);
+
+        // WHEN
+        Principal principal = realm.authenticate(USER, "wrong-password");
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
+        Assert.assertNull(principal);
+        assertEnvironmentRestored(dirContext, AUTHENTICATION_NONE);
+    }
+
+
+    @Test
+    public void testBindAsUserNoAuthenticationConfigured() throws Exception {
+        // GIVEN
+        TesterBindDirContext dirContext = new TesterBindDirContext(null);
+        JNDIRealm realm = buildBindRealm(dirContext);
+        JNDIRealm.User user = new JNDIRealm.User(USER, USER_DN, null, null, null);
+
+        // WHEN
+        boolean invalid = realm.bindAsUser(dirContext, user, "wrong-password");
+        boolean valid = realm.bindAsUser(dirContext, user, PASSWORD);
+
+        // THEN
+        Assert.assertTrue(dirContext.isBound());
+        Assert.assertEquals(AUTHENTICATION_SIMPLE, dirContext.getBindAuthentication());
+        Assert.assertFalse(invalid);
+        Assert.assertTrue(valid);
+        assertEnvironmentRestored(dirContext, null);
+    }
+
+
+    private JNDIRealm buildBindRealm(TesterBindDirContext dirContext) throws NoSuchFieldException,
             IllegalAccessException, LifecycleException {
         Context context = new TesterContext();
         JNDIRealm realm = new JNDIRealm();
         realm.setContainer(context);
-        realm.setAuthentication(AUTHENTICATION_GSSAPI);
+        realm.setAuthentication(dirContext.getConfiguredAuthentication());
         realm.setUserPattern(USER_PATTERN);
 
         Field field = JNDIRealm.class.getDeclaredField("context");
@@ -192,11 +297,14 @@ public class TestJNDIRealm {
     }
 
 
-    private void assertGssapiEnvironmentRestored(TesterGssapiDirContext dirContext)
+    private void assertEnvironmentRestored(TesterBindDirContext dirContext, String expectedAuthentication)
             throws NamingException {
         Hashtable<?,?> environment = dirContext.getEnvironment();
-        Assert.assertEquals(AUTHENTICATION_GSSAPI,
-                environment.get(javax.naming.Context.SECURITY_AUTHENTICATION));
+        if (expectedAuthentication == null) {
+            Assert.assertFalse(environment.containsKey(javax.naming.Context.SECURITY_AUTHENTICATION));
+        } else {
+            Assert.assertEquals(expectedAuthentication, environment.get(javax.naming.Context.SECURITY_AUTHENTICATION));
+        }
         Assert.assertFalse(environment.containsKey(javax.naming.Context.SECURITY_PRINCIPAL));
         Assert.assertFalse(environment.containsKey(javax.naming.Context.SECURITY_CREDENTIALS));
     }
@@ -266,21 +374,32 @@ public class TestJNDIRealm {
 
 
     /*
-     * Simulates the bind performed by the JNDI LDAP provider. A GSSAPI SASL
-     * bind uses the Kerberos credentials of the server and ignores the
-     * configured principal and credentials, so it always succeeds. Any other
-     * bind validates the configured principal and credentials.
+     * Simulates the bind performed by the JNDI LDAP provider. Only a simple
+     * bind (the provider's default when no mechanism is configured and a
+     * principal is present) validates the configured principal and
+     * credentials. Any other mechanism - a SASL mechanism such as GSSAPI
+     * (Kerberos credentials of the server) or EXTERNAL (TLS client certificate
+     * of the server), or "none" (anonymous bind) - ignores the configured
+     * principal and credentials, so it always succeeds.
      */
-    private static class TesterGssapiDirContext extends InitialDirContext {
+    private static class TesterBindDirContext extends InitialDirContext {
 
         private final Hashtable<String,Object> environment = new Hashtable<>();
+        private final String configuredAuthentication;
         private volatile boolean bound = false;
         private volatile Object bindAuthentication = null;
 
-        TesterGssapiDirContext() throws NamingException {
+        TesterBindDirContext(String configuredAuthentication) throws NamingException {
             super(true);
+            this.configuredAuthentication = configuredAuthentication;
             // As configured by JNDIRealm.getDirectoryContextEnvironment()
-            environment.put(javax.naming.Context.SECURITY_AUTHENTICATION, AUTHENTICATION_GSSAPI);
+            if (configuredAuthentication != null) {
+                environment.put(javax.naming.Context.SECURITY_AUTHENTICATION, configuredAuthentication);
+            }
+        }
+
+        public String getConfiguredAuthentication() {
+            return configuredAuthentication;
         }
 
         public boolean isBound() {
@@ -310,7 +429,7 @@ public class TestJNDIRealm {
         public Attributes getAttributes(String name, String[] attrIds) throws NamingException {
             bound = true;
             bindAuthentication = environment.get(javax.naming.Context.SECURITY_AUTHENTICATION);
-            if (!AUTHENTICATION_GSSAPI.equals(bindAuthentication)) {
+            if (bindAuthentication == null || AUTHENTICATION_SIMPLE.equalsIgnoreCase(bindAuthentication.toString())) {
                 if (!USER_DN.equals(environment.get(javax.naming.Context.SECURITY_PRINCIPAL)) ||
                         !PASSWORD.equals(environment.get(javax.naming.Context.SECURITY_CREDENTIALS))) {
                     throw new AuthenticationException("[LDAP: error code 49 - Invalid Credentials]");
