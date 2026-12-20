@@ -238,6 +238,60 @@ public class TestStandardWrapper extends TomcatBaseTest {
         assertTrue(bc.toString().contains("00-OK"));
     }
 
+    /*
+     * Security constraints defined via annotations must be applied at start
+     * so that they protect URLs mapped to other Servlets that are below the
+     * annotated Servlet's URL pattern, even if the annotated Servlet has not
+     * yet been loaded.
+     */
+    @Test
+    public void testSecurityAnnotationsAppliedBeforeServletLoad()
+            throws Exception {
+        // Setup Tomcat instance
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+
+        // Protected Servlet - never loaded during this test
+        Tomcat.addServlet(ctx, "protected", DenyAllServlet.class.getName());
+        ctx.addServletMappingDecoded("/protected/*", "protected");
+
+        // Servlet with no security annotation mapped below the protected path
+        Tomcat.addServlet(ctx, "unprotected", TestServlet.class.getName());
+        ctx.addServletMappingDecoded("/protected/unprotected", "unprotected");
+
+        tomcat.start();
+
+        doTestSecurityAnnotationsSubPath();
+    }
+
+    @Test
+    public void testSecurityAnnotationsAddServletAppliedBeforeServletLoad()
+            throws Exception {
+        // Setup Tomcat instance
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+
+        ctx.addServletContainerInitializer(new SubPathSCI(), null);
+
+        tomcat.start();
+
+        doTestSecurityAnnotationsSubPath();
+    }
+
+    private void doTestSecurityAnnotationsSubPath() throws Exception {
+        ByteChunk bc = new ByteChunk();
+        int rc;
+        rc = getUrl("http://localhost:" + getPort() + "/protected/unprotected",
+                bc, null, null);
+
+        assertTrue(bc.getLength() > 0);
+        assertEquals(403, rc);
+    }
+
     private void doTestSecurityAnnotationsAddServlet(boolean useCreateServlet)
             throws Exception {
 
@@ -404,6 +458,24 @@ public class TestStandardWrapper extends TomcatBaseTest {
             }
             ServletRegistration.Dynamic r = ctx.addServlet("servlet", s);
             r.addMapping("/");
+        }
+    }
+
+    public static class SubPathSCI implements ServletContainerInitializer {
+
+        @Override
+        public void onStartup(Set<Class<?>> c, ServletContext ctx)
+                throws ServletException {
+            // Protected Servlet - never loaded during the test
+            ServletRegistration.Dynamic r1 =
+                    ctx.addServlet("protected", DenyAllServlet.class);
+            r1.addMapping("/protected/*");
+
+            // Servlet with no security annotation mapped below the protected
+            // path
+            ServletRegistration.Dynamic r2 =
+                    ctx.addServlet("unprotected", TestServlet.class);
+            r2.addMapping("/protected/unprotected");
         }
     }
 
