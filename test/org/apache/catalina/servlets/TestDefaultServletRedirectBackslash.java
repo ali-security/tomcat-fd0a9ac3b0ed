@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -38,6 +39,16 @@ public class TestDefaultServletRedirectBackslash extends TomcatBaseTest {
     @BeforeClass
     public static void allowBackslash() {
         System.setProperty("org.apache.catalina.connector.CoyoteAdapter.ALLOW_BACKSLASH", "true");
+    }
+
+
+    @Before
+    @Override
+    public void setUp() throws Exception {
+        super.setUp();
+
+        // CVE-2020-1938: AJP connectors require a secret by default
+        getTomcatInstance().getConnector().setProperty("secretRequired", "false");
     }
 
 
