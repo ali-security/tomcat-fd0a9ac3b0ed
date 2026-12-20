@@ -180,6 +180,33 @@ public class TestParameters {
     }
 
     @Test
+    public void testSize() {
+        Parameters p = new Parameters();
+        assertEquals(0, p.size());
+        p.addParameter("foo1", "value1");
+        assertEquals(1, p.size());
+        p.addParameter("foo2", "value2");
+        assertEquals(2, p.size());
+    }
+
+    @Test
+    public void testSizeLimitExceeded() {
+        Parameters p = new Parameters();
+        p.setLimit(2);
+        p.addParameter("foo1", "value1");
+        p.addParameter("foo2", "value2");
+        try {
+            p.addParameter("foo3", "value3");
+            org.junit.Assert.fail("Expected IllegalStateException");
+        } catch (IllegalStateException expected) {
+            // Expected
+        }
+        // A rejected parameter is not counted
+        assertEquals(2, p.size());
+    }
+
+
+    @Test
     public void testAddParametersLimit() {
         Parameters p = new Parameters();
 
