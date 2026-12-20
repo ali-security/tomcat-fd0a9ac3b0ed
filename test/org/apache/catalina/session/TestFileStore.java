@@ -93,6 +93,36 @@ public class TestFileStore extends LoggingBaseTest {
     }
 
 
+    /*
+     * CVE-2021-25329: A file in a sibling directory whose name starts with the
+     * name of the storage directory is still outside of the storage directory.
+     */
+    @Test
+    public void testLoadSiblingOfStorageDirectory() throws Exception {
+        File siblingDir = new File(getTemporaryDirectory(), storageDir.getName() + "-attacker");
+        Assert.assertTrue(siblingDir.mkdirs());
+        File attackerFile = new File(siblingDir, "attacker.session");
+        writeSessionFile(attackerFile, "attacker");
+        Assert.assertTrue(attackerFile.isFile());
+
+        Session session = store.load("../" + siblingDir.getName() + "/attacker");
+        Assert.assertNull(session);
+    }
+
+
+    @Test
+    public void testRemoveSiblingOfStorageDirectory() throws Exception {
+        File siblingDir = new File(getTemporaryDirectory(), storageDir.getName() + "-victim");
+        Assert.assertTrue(siblingDir.mkdirs());
+        File victimFile = new File(siblingDir, "victim.session");
+        writeSessionFile(victimFile, "victim");
+        Assert.assertTrue(victimFile.isFile());
+
+        store.remove("../" + siblingDir.getName() + "/victim");
+        Assert.assertTrue(victimFile.isFile());
+    }
+
+
     @Test
     public void testRemoveOutsideStorageDirectory() throws Exception {
         File victimFile = new File(getTemporaryDirectory(), "victim.session");
