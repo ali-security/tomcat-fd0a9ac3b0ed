@@ -26,7 +26,6 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.coyote.Request;
-import org.apache.tomcat.util.http.parser.HttpParser;
 import org.apache.tomcat.util.net.ApplicationBufferHandler;
 import org.apache.tomcat.util.net.NioChannel;
 import org.apache.tomcat.util.net.NioEndpoint;
@@ -64,8 +63,7 @@ public class TestHttp11InputBufferReadError {
     @Test
     public void testReadErrorDoesNotExposePreviousRequestData() throws Exception {
         Request request = new Request();
-        Http11InputBuffer inputBuffer = new Http11InputBuffer(request, 8 * 1024, true,
-                new HttpParser(null, null));
+        Http11InputBuffer inputBuffer = new Http11InputBuffer(request, 8 * 1024);
 
         ScriptedSocketWrapper wrapper = new ScriptedSocketWrapper();
         wrapper.addRead(REQUEST_ONE);
@@ -192,13 +190,8 @@ public class TestHttp11InputBufferReadError {
         }
 
         @Override
-        public void close() throws IOException {
+        protected void doClose() {
             // NO-OP
-        }
-
-        @Override
-        public boolean isClosed() {
-            return false;
         }
 
         @Override
@@ -227,7 +220,7 @@ public class TestHttp11InputBufferReadError {
         }
 
         @Override
-        public void doClientAuth(SSLSupport sslSupport) throws IOException {
+        public void doClientAuth(SSLSupport sslSupport) {
             // NO-OP
         }
 
