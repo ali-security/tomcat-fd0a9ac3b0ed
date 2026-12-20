@@ -222,8 +222,15 @@ public class CoyoteAdapter implements Adapter {
                         }
                     } catch (Throwable t) {
                         ExceptionUtils.handleThrowable(t);
+                        // Need to trigger the call to AbstractProcessor.setErrorState()
+                        // so that a call to complete() made by the listener is
+                        // processed. Therefore no need to set success=false as
+                        // that would trigger a second call to
+                        // AbstractProcessor.setErrorState()
+                        // https://bz.apache.org/bugzilla/show_bug.cgi?id=65001
                         readListener.onError(t);
-                        success = false;
+                        res.action(ActionCode.CLOSE_NOW, t);
+                        asyncConImpl.setErrorState(t, true);
                     } finally {
                         request.getContext().unbind(false, oldCL);
                     }
