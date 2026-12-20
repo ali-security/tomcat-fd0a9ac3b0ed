@@ -298,6 +298,78 @@ public class TestFormAuthenticator extends TomcatBaseTest {
 
 
     /*
+     * CVE-2019-17563: the session ID must be changed as soon as the login form
+     * is successfully submitted, not when the redirect to the original request
+     * is followed. Otherwise a client holding the pre-authentication (fixated)
+     * session ID can use it to access the protected resource as the victim.
+     */
+    @Test
+    public void testSessionIdChangedOnLoginSubmitCache() throws Exception {
+        doTestSessionIdChangedOnLoginSubmit(true);
+    }
+
+
+    @Test
+    public void testSessionIdChangedOnLoginSubmitNoCache() throws Exception {
+        doTestSessionIdChangedOnLoginSubmit(false);
+    }
+
+
+    private void doTestSessionIdChangedOnLoginSubmit(boolean cache)
+            throws Exception {
+
+        client = new FormAuthClient(CLIENT_USE_COOKIES, CLIENT_USE_HTTP_11,
+                SERVER_USE_COOKIES, SERVER_CHANGE_SESSID);
+
+        Context context = (Context) getTomcatInstance().getHost().findChildren()[0];
+        for (Valve valve : context.getPipeline().getValves()) {
+            if (valve instanceof AuthenticatorBase) {
+                ((AuthenticatorBase) valve).setCache(cache);
+                break;
+            }
+        }
+
+        // First request for protected resource gets the login page
+        client.doResourceRequest("GET", false, null, null);
+        assertTrue(client.isResponse200());
+        assertTrue(client.isResponseBodyOK(FormAuthClient.LOGIN_REQUIRED));
+        String loginUri = client.extractBodyUri(
+                FormAuthClient.LOGIN_PARAM_TAG,
+                FormAuthClient.LOGIN_RESOURCE);
+        String fixatedSessionId = client.getSessionId();
+        assertTrue(fixatedSessionId != null);
+        client.reset();
+
+        // Second request replies to the login challenge
+        client.doLoginRequest(loginUri);
+        assertTrue("login failed " + client.getResponseLine(),
+                client.isResponse303());
+        String redirectUri = client.getRedirectUri();
+        String authenticatedSessionId = client.getSessionId();
+        client.reset();
+
+        // The session ID must have been changed by the login submission
+        assertFalse("Session ID was not changed on successful login",
+                fixatedSessionId.equals(authenticatedSessionId));
+
+        // Attacker - uses the fixated session ID to follow the redirect. This
+        // must not grant access to the protected resource.
+        client.setSessionId(fixatedSessionId);
+        client.doResourceRequest("GET", true, redirectUri, null);
+        assertTrue(client.isResponse200());
+        assertTrue(client.isResponseBodyOK(FormAuthClient.LOGIN_REQUIRED));
+        client.reset();
+
+        // Victim - uses the new session ID to follow the redirect
+        client.setSessionId(authenticatedSessionId);
+        client.doResourceRequest("GET", true, redirectUri, null);
+        assertTrue(client.isResponse200());
+        assertTrue(client.isResponseBodyOK(FormAuthClient.LOGIN_SUCCESSFUL));
+        client.reset();
+    }
+
+
+    /*
      * Choreograph the steps of the test dialogue with the server
      *  1. while not authenticated, try to access a protected resource
      *  2. respond to the login challenge with good credentials
