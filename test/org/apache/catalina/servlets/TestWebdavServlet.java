@@ -376,6 +376,57 @@ public class TestWebdavServlet extends TomcatBaseTest {
     }
 
 
+    /*
+     * A recursive COPY/MOVE (e.g. of the web application root) must not copy
+     * the special directories to a location where they are accessible.
+     */
+    @Test
+    public void testCopySkipsSpecialPaths() throws Exception {
+        File docBase = new File(getTemporaryDirectory(), "webdav-copy-special");
+        File webInf = new File(docBase, "WEB-INF");
+        File metaInf = new File(docBase, "META-INF");
+        Assert.assertTrue(webInf.mkdirs());
+        Assert.assertTrue(metaInf.mkdirs());
+        addDeleteOnTearDown(docBase);
+        writeFile(new File(webInf, "secret.txt"), "secret");
+        writeFile(new File(metaInf, "secret.txt"), "secret");
+
+        Tomcat tomcat = getTomcatInstance();
+        Context ctxt = tomcat.addContext("", docBase.getAbsolutePath());
+
+        WebdavServlet servlet = new WebdavServlet();
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", servlet);
+        webdavServlet.addInitParameter("readonly", "false");
+        webdavServlet.setLoadOnStartup(1);
+        ctxt.addServletMappingDecoded("/*", "webdav");
+        tomcat.start();
+
+        java.lang.reflect.Method copyResource = WebdavServlet.class.getDeclaredMethod(
+                "copyResource", java.util.Hashtable.class, String.class, String.class);
+        copyResource.setAccessible(true);
+
+        java.util.Hashtable<String,Integer> errorList = new java.util.Hashtable<>();
+        Object result = copyResource.invoke(servlet, errorList, "/WEB-INF", "/stolen-web-inf");
+        Assert.assertEquals(Boolean.TRUE, result);
+        result = copyResource.invoke(servlet, errorList, "/META-INF", "/stolen-meta-inf");
+        Assert.assertEquals(Boolean.TRUE, result);
+        Assert.assertTrue(errorList.toString(), errorList.isEmpty());
+
+        Assert.assertFalse(new File(docBase, "stolen-web-inf/secret.txt").exists());
+        Assert.assertFalse(new File(docBase, "stolen-meta-inf/secret.txt").exists());
+    }
+
+
+    private static void writeFile(File f, String content) throws IOException {
+        java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+        try {
+            fos.write(content.getBytes("UTF-8"));
+        } finally {
+            fos.close();
+        }
+    }
+
+
     private static final class Client extends SimpleHttpClient {
 
         @Override
