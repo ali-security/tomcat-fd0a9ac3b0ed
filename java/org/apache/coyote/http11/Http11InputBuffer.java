@@ -731,6 +731,13 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
      */
     private HeaderParseStatus parseHeader() throws IOException {
 
+        /*
+         * Implementation note: Any changes to this method probably need to be echoed in
+         * ChunkedInputFilter.parseHeader(). Why not use a common implementation? In short, this code uses non-blocking
+         * reads whereas ChunkedInputFilter using blocking reads. The code is just different enough that a common
+         * implementation wasn't viewed as practical.
+         */
+
         //
         // Check for blank line
         //
@@ -860,7 +867,7 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                     } else if (headerData.prevChr == Constants.CR) {
                         // Invalid value - also need to delete header
                         return skipLine(true);
-                    } else if (chr != Constants.HT && isControl(chr)) {
+                    } else if (HttpParser.isControl(chr) && chr != Constants.HT) {
                         // Invalid value - also need to delete header
                         return skipLine(true);
                     } else if (chr == Constants.SP || chr == Constants.HT) {
@@ -970,14 +977,6 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
         headerData.prevChr = 0;
         headerParsePos = HeaderParsePosition.HEADER_START;
         return HeaderParseStatus.HAVE_MORE_HEADERS;
-    }
-
-
-    /**
-     * Is the provided byte a control character (0-31 or 127)?
-     */
-    private static boolean isControl(byte chr) {
-        return (chr >= 0 && chr < 32) || chr == 127;
     }
 
 
