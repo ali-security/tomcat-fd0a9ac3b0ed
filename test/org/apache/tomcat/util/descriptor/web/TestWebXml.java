@@ -470,4 +470,322 @@ public class TestWebXml {
 
         webxml.merge(fragments);
     }
+
+
+    @Test
+    public void testToXml01() throws Exception {
+        // Empty web.xml
+        doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\"\n" +
+                "         metadata-complete=\"true\">\n" +
+                "\n" +
+                "</web-app>");
+    }
+
+
+    @Test
+    public void testToXml02() throws Exception {
+        // Deny all
+        doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\"\n" +
+                "         metadata-complete=\"true\">\n" +
+                "\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Test</web-resource-name>\n" +
+                "      <url-pattern>/deny-all</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint/>\n" +
+                "    <user-data-constraint>\n" +
+                "      <transport-guarantee>NONE</transport-guarantee>\n" +
+                "    </user-data-constraint>\n" +
+                "  </security-constraint>\n" +
+                "\n" +
+                "</web-app>");
+    }
+
+
+    @Test
+    public void testToXml03() throws Exception {
+        // other role plus all roles
+        doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\"\n" +
+                "         metadata-complete=\"true\">\n" +
+                "\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Test</web-resource-name>\n" +
+                "      <url-pattern>/deny-all</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint>\n" +
+                "      <role-name>other</role-name>\n" +
+                "      <role-name>*</role-name>\n" +
+                "    </auth-constraint>\n" +
+                "    <user-data-constraint>\n" +
+                "      <transport-guarantee>NONE</transport-guarantee>\n" +
+                "    </user-data-constraint>\n" +
+                "  </security-constraint>\n" +
+                "\n" +
+                "</web-app>");
+    }
+
+
+    @Test
+    public void testToXml04() throws Exception {
+        // all roles
+        doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\"\n" +
+                "         metadata-complete=\"true\">\n" +
+                "\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Test</web-resource-name>\n" +
+                "      <url-pattern>/deny-all</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint>\n" +
+                "      <role-name>*</role-name>\n" +
+                "    </auth-constraint>\n" +
+                "    <user-data-constraint>\n" +
+                "      <transport-guarantee>NONE</transport-guarantee>\n" +
+                "    </user-data-constraint>\n" +
+                "  </security-constraint>\n" +
+                "\n" +
+                "</web-app>");
+    }
+
+
+    @Test
+    public void testToXml05() throws Exception {
+        // other role plus authenticated users
+        doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\"\n" +
+                "         metadata-complete=\"true\">\n" +
+                "\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Test</web-resource-name>\n" +
+                "      <url-pattern>/deny-all</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint>\n" +
+                "      <role-name>other</role-name>\n" +
+                "      <role-name>**</role-name>\n" +
+                "    </auth-constraint>\n" +
+                "    <user-data-constraint>\n" +
+                "      <transport-guarantee>NONE</transport-guarantee>\n" +
+                "    </user-data-constraint>\n" +
+                "  </security-constraint>\n" +
+                "\n" +
+                "</web-app>");
+    }
+
+
+    @Test
+    public void testToXml06() throws Exception {
+        // authenticated users
+        doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\"\n" +
+                "         metadata-complete=\"true\">\n" +
+                "\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Test</web-resource-name>\n" +
+                "      <url-pattern>/deny-all</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint>\n" +
+                "      <role-name>**</role-name>\n" +
+                "    </auth-constraint>\n" +
+                "    <user-data-constraint>\n" +
+                "      <transport-guarantee>NONE</transport-guarantee>\n" +
+                "    </user-data-constraint>\n" +
+                "  </security-constraint>\n" +
+                "\n" +
+                "</web-app>");
+    }
+
+
+    @Test
+    public void testToXmlSecurityConstraintRoundTrip() throws Exception {
+        // The effective web.xml must describe the same access rules as the
+        // original: deny-all and the special roles must survive the round trip
+        String input = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\">\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>DenyAll</web-resource-name>\n" +
+                "      <url-pattern>/deny-all/*</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint/>\n" +
+                "  </security-constraint>\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>AllRoles</web-resource-name>\n" +
+                "      <url-pattern>/all-roles/*</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint>\n" +
+                "      <role-name>*</role-name>\n" +
+                "    </auth-constraint>\n" +
+                "  </security-constraint>\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Authenticated</web-resource-name>\n" +
+                "      <url-pattern>/authenticated/*</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "    <auth-constraint>\n" +
+                "      <role-name>**</role-name>\n" +
+                "    </auth-constraint>\n" +
+                "  </security-constraint>\n" +
+                "  <security-constraint>\n" +
+                "    <web-resource-collection>\n" +
+                "      <web-resource-name>Open</web-resource-name>\n" +
+                "      <url-pattern>/open/*</url-pattern>\n" +
+                "    </web-resource-collection>\n" +
+                "  </security-constraint>\n" +
+                "  <security-role>\n" +
+                "    <role-name>other</role-name>\n" +
+                "  </security-role>\n" +
+                "</web-app>";
+
+        WebXml original = parseWebXml(input);
+        String output = original.toXml();
+        WebXml reparsed = parseWebXml(output);
+
+        Assert.assertEquals(output, 4, reparsed.getSecurityConstraints().size());
+
+        SecurityConstraint denyAll = findConstraint(reparsed, "/deny-all/*");
+        Assert.assertTrue(output, denyAll.getAuthConstraint());
+        Assert.assertEquals(output, 0, denyAll.findAuthRoles().length);
+        Assert.assertFalse(output, denyAll.getAllRoles());
+        Assert.assertFalse(output, denyAll.getAuthenticatedUsers());
+
+        SecurityConstraint allRoles = findConstraint(reparsed, "/all-roles/*");
+        Assert.assertTrue(output, allRoles.getAuthConstraint());
+        Assert.assertTrue(output, allRoles.getAllRoles());
+        Assert.assertFalse(output, allRoles.getAuthenticatedUsers());
+
+        SecurityConstraint authenticated = findConstraint(reparsed, "/authenticated/*");
+        Assert.assertTrue(output, authenticated.getAuthConstraint());
+        Assert.assertFalse(output, authenticated.getAllRoles());
+        Assert.assertTrue(output, authenticated.getAuthenticatedUsers());
+
+        SecurityConstraint open = findConstraint(reparsed, "/open/*");
+        Assert.assertFalse(output, open.getAuthConstraint());
+        Assert.assertFalse(output, open.getAllRoles());
+        Assert.assertFalse(output, open.getAuthenticatedUsers());
+    }
+
+
+    @Test
+    public void testToXmlLocationRoundTrip() throws Exception {
+        // Locations are URL decoded when parsed so they must be URL encoded
+        // when written else the effective web.xml points somewhere else
+        String input = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<web-app xmlns=\"http://xmlns.jcp.org/xml/ns/javaee\"\n" +
+                "         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n" +
+                "         xsi:schemaLocation=\"http://xmlns.jcp.org/xml/ns/javaee" +
+                " http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd\"\n" +
+                "         version=\"3.1\">\n" +
+                "  <error-page>\n" +
+                "    <error-code>404</error-code>\n" +
+                "    <location>/error%2525.jsp</location>\n" +
+                "  </error-page>\n" +
+                "  <login-config>\n" +
+                "    <auth-method>FORM</auth-method>\n" +
+                "    <form-login-config>\n" +
+                "      <form-login-page>/login%2525.jsp</form-login-page>\n" +
+                "      <form-error-page>/login-error%2525.jsp</form-error-page>\n" +
+                "    </form-login-config>\n" +
+                "  </login-config>\n" +
+                "</web-app>";
+
+        WebXml original = parseWebXml(input);
+        String output = original.toXml();
+        WebXml reparsed = parseWebXml(output);
+
+        ErrorPage errorPage = reparsed.getErrorPages().get("404");
+        Assert.assertNotNull(output, errorPage);
+        Assert.assertEquals(output, "/error%25.jsp", errorPage.getLocation());
+
+        LoginConfig loginConfig = reparsed.getLoginConfig();
+        Assert.assertNotNull(output, loginConfig);
+        Assert.assertEquals(output, "/login%25.jsp", loginConfig.getLoginPage());
+        Assert.assertEquals(output, "/login-error%25.jsp", loginConfig.getErrorPage());
+    }
+
+
+    private static SecurityConstraint findConstraint(WebXml webxml, String urlPattern) {
+        for (SecurityConstraint constraint : webxml.getSecurityConstraints()) {
+            for (SecurityCollection collection : constraint.findCollections()) {
+                for (String pattern : collection.findPatterns()) {
+                    if (urlPattern.equals(pattern)) {
+                        return constraint;
+                    }
+                }
+            }
+        }
+        Assert.fail("No security constraint found for [" + urlPattern + "]");
+        return null;
+    }
+
+
+    private static WebXml parseWebXml(String input) throws Exception {
+        Digester digester = DigesterFactory.newDigester(true, true, new WebRuleSet(), true);
+
+        XmlErrorHandler handler = new XmlErrorHandler();
+        digester.setErrorHandler(handler);
+
+        InputSource is = new InputSource(new StringReader(input));
+        WebXml webxml = new WebXml();
+        digester.push(webxml);
+        digester.parse(is);
+
+        Assert.assertEquals(0, handler.getErrors().size());
+        Assert.assertEquals(0, handler.getWarnings().size());
+
+        return webxml;
+    }
+
+
+    private void doTestToXml(String input) throws Exception {
+        Digester digester = DigesterFactory.newDigester(true, true, new WebRuleSet(), true);
+
+        XmlErrorHandler handler = new XmlErrorHandler();
+        digester.setErrorHandler(handler);
+
+        InputSource is = new InputSource(new StringReader(input));
+        WebXml webxml = new WebXml();
+        digester.push(webxml);
+        digester.parse(is);
+
+        String output = webxml.toXml();
+
+        Assert.assertEquals(input, output);
+    }
 }
