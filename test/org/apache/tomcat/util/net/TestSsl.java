@@ -28,8 +28,6 @@ import java.util.List;
 import javax.net.ssl.HandshakeCompletedEvent;
 import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SNIHostName;
-import javax.net.ssl.SNIServerName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -123,16 +121,17 @@ public class TestSsl extends TomcatBaseTest {
         tomcat.start();
 
         // Send SNI and it matches
-        SSLSocket sslSocket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort());
-        SNIHostName serverName = new SNIHostName("localhost");
-        List<SNIServerName> serverNames = new ArrayList<>(1);
-        serverNames.add(serverName);
-        SSLParameters params = sslSocket.getSSLParameters();
-        params.setServerNames(serverNames);
-        sslSocket.setSSLParameters(params);
+        // The client-side SNI API (SNIHostName, SSLParameters.setServerNames)
+        // is Java 8+. On Java 7 only the "no SNI" checks below can run.
+        boolean clientSni = isClientSniSupported();
 
+        SSLSocket sslSocket;
         Client client = new Client();
         client.setPort(getPort());
+
+        if (clientSni) {
+        sslSocket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort());
+        setServerName(sslSocket, "localhost");
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -152,9 +151,7 @@ public class TestSsl extends TomcatBaseTest {
 
         // Send SNI and it does not match
         sslSocket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort());
-        params = sslSocket.getSSLParameters();
-        params.setServerNames(serverNames);
-        sslSocket.setSSLParameters(params);
+        setServerName(sslSocket, "localhost");
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -174,9 +171,7 @@ public class TestSsl extends TomcatBaseTest {
         // Send SNI and it does not match, but this goes to the default host which is the same one
         tomcat.getConnector().setProperty("defaultSSLHostConfigName", "localhost");
         sslSocket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort());
-        params = sslSocket.getSSLParameters();
-        params.setServerNames(serverNames);
-        sslSocket.setSSLParameters(params);
+        setServerName(sslSocket, "localhost");
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -198,9 +193,7 @@ public class TestSsl extends TomcatBaseTest {
 
         // SNI is not verified
         sslSocket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort());
-        params = sslSocket.getSSLParameters();
-        params.setServerNames(serverNames);
-        sslSocket.setSSLParameters(params);
+        setServerName(sslSocket, "localhost");
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -218,6 +211,7 @@ public class TestSsl extends TomcatBaseTest {
         client.reset();
 
         tomcat.getConnector().setProperty("strictSni", "true");
+        }
 
         // No SNI but this is the default config
         tomcat.getConnector().setProperty("defaultSSLHostConfigName", "localhost");
@@ -239,14 +233,37 @@ public class TestSsl extends TomcatBaseTest {
         sslHostConfig.addCertificate(certificate);
         if (tomcat.getConnector().getProtocolHandlerClassName().contains("Apr")) {
             // The APR/native connector only supports PEM encoded files
-            certificate.setCertificateFile(new File(TesterSupport.LOCALHOST_CERT_PEM).getAbsolutePath());
-            certificate.setCertificateKeyFile(new File(TesterSupport.LOCALHOST_KEY_PEM).getAbsolutePath());
+            certificate.setCertificateFile(
+                    new File("test/org/apache/tomcat/util/net/localhost-cert.pem").getAbsolutePath());
+            certificate.setCertificateKeyFile(
+                    new File("test/org/apache/tomcat/util/net/localhost-key.pem").getAbsolutePath());
         } else {
-            certificate.setCertificateKeystoreFile(new File(TesterSupport.LOCALHOST_JKS).getAbsolutePath());
-            certificate.setCertificateKeystorePassword(TesterSupport.JKS_PASS);
+            certificate.setCertificateKeystoreFile(
+                    new File("test/org/apache/tomcat/util/net/localhost.jks").getAbsolutePath());
+            certificate.setCertificateKeystorePassword("changeit");
         }
         sslHostConfig.setHostName(hostName);
         tomcat.getConnector().addSslHostConfig(sslHostConfig);
+    }
+
+    private static boolean isClientSniSupported() {
+        try {
+            Class.forName("javax.net.ssl.SNIHostName");
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+
+    private static void setServerName(SSLSocket sslSocket, String hostName) throws Exception {
+        // Reflection so this compiles and runs on Java 7
+        Class<?> sniHostNameClass = Class.forName("javax.net.ssl.SNIHostName");
+        Object serverName = sniHostNameClass.getConstructor(String.class).newInstance(hostName);
+        List<Object> serverNames = new ArrayList<>(1);
+        serverNames.add(serverName);
+        SSLParameters params = sslSocket.getSSLParameters();
+        SSLParameters.class.getMethod("setServerNames", List.class).invoke(params, serverNames);
+        sslSocket.setSSLParameters(params);
     }
 
     private static final class Client extends SimpleHttpClient {
