@@ -165,6 +165,28 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
 
 
     @Test
+    public void testMissingAuthority() throws Exception {
+        // Without :authority the request would skip the SNI check and be
+        // mapped to the default host, so it must be rejected
+        http2Connect();
+
+        List<Header> headers = new ArrayList<>(3);
+        headers.add(new Header(":method", "GET"));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/simple"));
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        buildGetRequest(headersFrameHeader, headersPayload, null, headers , 3);
+
+        writeFrame(headersFrameHeader, headersPayload);
+
+        handleGoAwayResponse(3);
+    }
+
+
+    @Test
     public void testPseudoHeaderOrder() throws Exception {
         // Need to do this in two frames because HPACK encoder automatically
         // re-orders fields
