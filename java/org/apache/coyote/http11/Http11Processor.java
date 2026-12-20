@@ -456,6 +456,20 @@ public class Http11Processor extends AbstractProcessor {
         disableUploadTimeout = isDisabled;
     }
 
+
+    /**
+     * Set the flag to control whether a request that contains an illegal
+     * header name or value is rejected (with a 400 response) or whether the
+     * illegal header is ignored.
+     *
+     * @param rejectIllegalHeader {@code true} to reject requests with illegal
+     *                            header names or values, {@code false} to
+     *                            ignore the header
+     */
+    public void setRejectIllegalHeader(boolean rejectIllegalHeader) {
+        inputBuffer.setRejectIllegalHeader(rejectIllegalHeader);
+    }
+
     /**
      * Get the flag that controls upload time-outs.
      *
@@ -688,6 +702,11 @@ public class Http11Processor extends AbstractProcessor {
                     }
                 }
 
+                // Process the Protocol component of the request line
+                // Need to know if this is an HTTP 0.9 request before trying to
+                // parse headers.
+                prepareRequestProtocol();
+
                 if (endpoint.isPaused()) {
                     // 503 - Service unavailable
                     response.setStatus(503);
@@ -696,7 +715,8 @@ public class Http11Processor extends AbstractProcessor {
                     keptAlive = true;
                     // Set this every time in case limit has been changed via JMX
                     request.getMimeHeaders().setLimit(endpoint.getMaxHeaderCount());
-                    if (!inputBuffer.parseHeaders()) {
+                    // Don't parse headers for HTTP/0.9
+                    if (!http09 && !inputBuffer.parseHeaders()) {
                         // We've read part of the request, don't recycle it
                         // instead associate it with the socket
                         openSocket = true;
@@ -945,23 +965,15 @@ public class Http11Processor extends AbstractProcessor {
     }
 
 
-    /**
-     * After reading the request headers, we have to setup the request filters.
-     */
-    private void prepareRequest() {
+    private void prepareRequestProtocol() {
 
-        http11 = true;
-        http09 = false;
-        contentDelimitation = false;
-
-        if (endpoint.isSSLEnabled()) {
-            request.scheme().setString("https");
-        }
         MessageBytes protocolMB = request.protocol();
         if (protocolMB.equals(Constants.HTTP_11)) {
+            http09 = false;
             http11 = true;
             protocolMB.setString(Constants.HTTP_11);
         } else if (protocolMB.equals(Constants.HTTP_10)) {
+            http09 = false;
             http11 = false;
             keepAlive = false;
             protocolMB.setString(Constants.HTTP_10);
@@ -970,17 +982,9 @@ public class Http11Processor extends AbstractProcessor {
             http09 = true;
             http11 = false;
             keepAlive = false;
-            if (!request.method().equals("GET")) {
-                // Send 400, GET is the only allowed method for HTTP/0.9
-                // No error page body is generated for a request rejected at
-                // this stage so an HTTP/0.9 (body only) response would be
-                // empty. Send the status line so the rejection is visible.
-                http09 = false;
-                response.setStatus(400);
-                setErrorState(ErrorState.CLOSE_CLEAN, null);
-            }
         } else {
             // Unsupported protocol
+            http09 = false;
             http11 = false;
             // Send 505; Unsupported HTTP version
             response.setStatus(505);
@@ -989,6 +993,29 @@ public class Http11Processor extends AbstractProcessor {
                 log.debug(sm.getString("http11processor.request.prepare")+
                           " Unsupported HTTP version \""+protocolMB+"\"");
             }
+        }
+    }
+
+
+    /**
+     * After reading the request headers, we have to setup the request filters.
+     */
+    private void prepareRequest() {
+
+        contentDelimitation = false;
+
+        if (endpoint.isSSLEnabled()) {
+            request.scheme().setString("https");
+        }
+
+        if (http09 && !request.method().equals("GET")) {
+            // Send 400, GET is the only allowed method for HTTP/0.9
+            // No error page body is generated for a request rejected at
+            // this stage so an HTTP/0.9 (body only) response would be
+            // empty. Send the status line so the rejection is visible.
+            http09 = false;
+            response.setStatus(400);
+            setErrorState(ErrorState.CLOSE_CLEAN, null);
         }
 
         MimeHeaders headers = request.getMimeHeaders();

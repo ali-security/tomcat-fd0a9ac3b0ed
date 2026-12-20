@@ -64,6 +64,8 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
     private final MimeHeaders headers;
 
 
+    private boolean rejectIllegalHeader = false;
+
     /**
      * State.
      */
@@ -124,6 +126,8 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
      * Parsing state - used for non blocking parsing so that
      * when more data arrives, we can pick up where we left off.
      */
+    private byte prevChr = 0;
+    private byte chr = 0;
     private boolean parsingRequestLine;
     private int parsingRequestLinePhase = 0;
     private boolean parsingRequestLineEol = false;
@@ -231,6 +235,16 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
     }
 
 
+    /**
+     * Set the flag that controls whether a request that contains an illegal
+     * header name or value is rejected or whether the illegal header is
+     * ignored.
+     */
+    void setRejectIllegalHeader(boolean rejectIllegalHeader) {
+        this.rejectIllegalHeader = rejectIllegalHeader;
+    }
+
+
     // ---------------------------------------------------- InputBuffer Methods
 
     /**
@@ -278,6 +292,8 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
         parsingHeader = true;
         swallowInput = true;
 
+        chr = 0;
+        prevChr = 0;
         headerParsePos = HeaderParsePosition.HEADER_START;
         parsingRequestLine = true;
         parsingRequestLinePhase = 0;
@@ -349,9 +365,7 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
         // Skipping blank lines
         //
         if (parsingRequestLinePhase < 2) {
-            byte chr = 0;
             do {
-
                 // Read new bytes if needed
                 if (byteBuffer.position() >= byteBuffer.limit()) {
                     if (keptAlive) {
@@ -412,7 +426,7 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                 // Spec says method name is a token followed by a single SP but
                 // also be tolerant of multiple SP and/or HT.
                 int pos = byteBuffer.position();
-                byte chr = byteBuffer.get();
+                chr = byteBuffer.get();
                 if (chr == Constants.SP || chr == Constants.HT) {
                     space = true;
                     request.method().setBytes(byteBuffer.array(), parsingRequestLineStart,
@@ -433,7 +447,7 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                     if (!fill(false)) // request line parsing
                         return false;
                 }
-                byte chr = byteBuffer.get();
+                chr = byteBuffer.get();
                 if (!(chr == Constants.SP || chr == Constants.HT)) {
                     space = false;
                     byteBuffer.position(byteBuffer.position() - 1);
@@ -457,15 +471,33 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                         return false;
                 }
                 int pos = byteBuffer.position();
-                byte chr = byteBuffer.get();
+                prevChr = chr;
+                chr = byteBuffer.get();
+                if (prevChr == Constants.CR && chr != Constants.LF) {
+                    // CR not followed by LF so not an HTTP/0.9 request and
+                    // therefore invalid. Trigger error handling.
+                    // Avoid unknown protocol triggering an additional error
+                    request.protocol().setString(Constants.HTTP_11);
+                    throw new IllegalArgumentException(sm.getString("iib.invalidRequestTarget"));
+                }
                 if (chr == Constants.SP || chr == Constants.HT) {
                     space = true;
                     end = pos;
-                } else if (chr == Constants.CR || chr == Constants.LF) {
+                } else if (chr == Constants.CR) {
+                    // HTTP/0.9 style request. CR is optional. LF is not.
+                } else if (chr == Constants.LF) {
                     // HTTP/0.9 style request
-                    parsingRequestLineEol = true;
+                    // Stop this processing loop
                     space = true;
-                    end = pos;
+                    // Set blank protocol (indicates HTTP/0.9)
+                    request.protocol().setString("");
+                    // Skip the protocol processing
+                    parsingRequestLinePhase = 7;
+                    if (prevChr == Constants.CR) {
+                        end = pos - 1;
+                    } else {
+                        end = pos;
+                    }
                 } else if (chr == Constants.QUESTION && parsingRequestLineQPos == -1) {
                     parsingRequestLineQPos = pos;
                 } else if (HttpParser.isNotRequestTarget(chr)) {
@@ -481,7 +513,11 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                 request.requestURI().setBytes(byteBuffer.array(), parsingRequestLineStart,
                         end - parsingRequestLineStart);
             }
-            parsingRequestLinePhase = 5;
+            // HTTP/0.9 processing jumps to stage 7.
+            // Don't want to overwrite that here.
+            if (parsingRequestLinePhase == 4) {
+                parsingRequestLinePhase = 5;
+            }
         }
         if (parsingRequestLinePhase == 5) {
             // Spec says single SP but also be tolerant of multiple and/or HT
@@ -492,7 +528,7 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                     if (!fill(false)) // request line parsing
                         return false;
                 }
-                byte chr = byteBuffer.get();
+                chr = byteBuffer.get();
                 if (!(chr == Constants.SP || chr == Constants.HT)) {
                     space = false;
                     byteBuffer.position(byteBuffer.position() - 1);
@@ -517,15 +553,20 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                 }
 
                 int pos = byteBuffer.position();
-                byte chr = byteBuffer.get();
+                prevChr = chr;
+                chr = byteBuffer.get();
                 if (chr == Constants.CR) {
-                    end = pos;
-                } else if (chr == Constants.LF) {
-                    if (end == 0) {
-                        end = pos;
-                    }
+                    // Possible end of request line. Need LF next.
+                } else if (prevChr == Constants.CR && chr == Constants.LF) {
+                    // CRLF is the standard line terminator
+                    end = pos - 1;
                     parsingRequestLineEol = true;
-                } else if (!HttpParser.isHttpProtocol(chr)) {
+                } else if (chr == Constants.LF) {
+                    // LF is an optional line terminator
+                    end = pos;
+                    parsingRequestLineEol = true;
+                } else if (prevChr == Constants.CR || !HttpParser.isHttpProtocol(chr)) {
+                    // CR not followed by LF or invalid protocol character
                     throw new IllegalArgumentException(sm.getString("iib.invalidHttpProtocol"));
                 }
             }
@@ -536,6 +577,15 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
             } else {
                 request.protocol().setString("");
             }
+            parsingRequestLine = false;
+            parsingRequestLinePhase = 0;
+            parsingRequestLineEol = false;
+            parsingRequestLineStart = 0;
+            return true;
+        }
+        if (parsingRequestLinePhase == 7) {
+            // HTTP/0.9 request. The request line has been fully read and there
+            // is no protocol component to process.
             parsingRequestLine = false;
             parsingRequestLinePhase = 0;
             parsingRequestLineEol = false;
@@ -742,7 +792,6 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
         // Check for blank line
         //
 
-        byte chr = 0;
         while (headerParsePos == HeaderParsePosition.HEADER_START) {
 
             // Read new bytes if needed
@@ -753,17 +802,24 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                 }
             }
 
+            prevChr = chr;
             chr = byteBuffer.get();
 
-            if (chr == Constants.CR) {
-                // Skip
+            if (chr == Constants.CR && prevChr != Constants.CR) {
+                // Possible start of CRLF - process the next byte.
             } else if (chr == Constants.LF) {
+                // CRLF or LF is an acceptable line terminator
                 return HeaderParseStatus.DONE;
             } else {
-                byteBuffer.position(byteBuffer.position() - 1);
+                if (prevChr == Constants.CR) {
+                    // Must have read two bytes (first was CR, second was not LF)
+                    byteBuffer.position(byteBuffer.position() - 2);
+                } else {
+                    // Must have only read one byte
+                    byteBuffer.position(byteBuffer.position() - 1);
+                }
                 break;
             }
-
         }
 
         if (headerParsePos == HeaderParsePosition.HEADER_START) {
@@ -840,6 +896,10 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                     if (!(chr == Constants.SP || chr == Constants.HT)) {
                         headerParsePos = HeaderParsePosition.HEADER_VALUE;
                         byteBuffer.position(byteBuffer.position() - 1);
+                        // Avoids prevChr = chr at start of header value
+                        // parsing which causes problems when chr is CR
+                        // (in the case of an empty header value)
+                        chr = 0;
                         break;
                     }
                 }
@@ -854,17 +914,21 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                     if (byteBuffer.position() >= byteBuffer.limit()) {
                         if (!fill(false)) {// parse header
                             // HEADER_VALUE
+                            // prevChr and chr are retained so a CR read
+                            // before more data was needed is still validated
+                            // together with the next byte
                             return HeaderParseStatus.NEED_MORE_DATA;
                         }
                     }
 
+                    prevChr = chr;
                     chr = byteBuffer.get();
-                    if (chr == Constants.CR && headerData.prevChr != Constants.CR) {
+                    if (chr == Constants.CR && prevChr != Constants.CR) {
                         // Possible start of CRLF - process the next byte.
                     } else if (chr == Constants.LF) {
                         // CRLF or LF is an acceptable line terminator
                         eol = true;
-                    } else if (headerData.prevChr == Constants.CR) {
+                    } else if (prevChr == Constants.CR) {
                         // Invalid value - also need to delete header
                         return skipLine(true);
                     } else if (HttpParser.isControl(chr) && chr != Constants.HT) {
@@ -878,9 +942,6 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                         headerData.realPos++;
                         headerData.lastSignificantChar = headerData.realPos;
                     }
-                    // Retained across reads so a CR at the end of one read is
-                    // still validated against the first byte of the next read
-                    headerData.prevChr = chr;
                 }
 
                 // Ignore whitespaces at the end of the line
@@ -898,15 +959,15 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                 }
             }
 
-            chr = byteBuffer.get(byteBuffer.position());
+            byte peek = byteBuffer.get(byteBuffer.position());
             if (headerParsePos == HeaderParsePosition.HEADER_MULTI_LINE) {
-                if ((chr != Constants.SP) && (chr != Constants.HT)) {
+                if ((peek != Constants.SP) && (peek != Constants.HT)) {
                     headerParsePos = HeaderParsePosition.HEADER_START;
                     break;
                 } else {
                     // Copying one extra space in the buffer (since there must
                     // be at least one space inserted between the lines)
-                    byteBuffer.put(headerData.realPos, chr);
+                    byteBuffer.put(headerData.realPos, peek);
                     headerData.realPos++;
                     headerParsePos = HeaderParsePosition.HEADER_VALUE_START;
                 }
@@ -936,7 +997,7 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                 headers.removeHeader(headers.size() - 1);
             }
         }
-        boolean rejectThisHeader = headerData.rejectHeader;
+        boolean rejectThisHeader = rejectIllegalHeader || headerData.rejectHeader;
 
         // Parse the rest of the invalid header so we can construct a useful
         // exception and/or debug message.
@@ -954,10 +1015,12 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
             }
 
             int pos = byteBuffer.position();
-            byte chr = byteBuffer.get();
+            prevChr = chr;
+            chr = byteBuffer.get();
             if (chr == Constants.CR) {
                 // Skip
             } else if (chr == Constants.LF) {
+                // CRLF or LF is an acceptable line terminator
                 eol = true;
             } else {
                 headerData.lastSignificantChar = pos;
@@ -974,7 +1037,6 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
             log.debug(message);
         }
 
-        headerData.prevChr = 0;
         headerParsePos = HeaderParsePosition.HEADER_START;
         return HeaderParseStatus.HAVE_MORE_HEADERS;
     }
@@ -1056,10 +1118,6 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
          */
         MessageBytes headerValue = null;
         /**
-         * When parsing header value: the previous byte of the header value.
-         */
-        byte prevChr = 0;
-        /**
          * When skipping broken header line: the request must be rejected
          * because of this header.
          */
@@ -1069,7 +1127,6 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
             realPos = 0;
             lastSignificantChar = 0;
             headerValue = null;
-            prevChr = 0;
             rejectHeader = false;
         }
     }
