@@ -1570,18 +1570,6 @@ public class Http2UpgradeHandler extends AbstractStream implements InternalHttpU
             stream.checkState(FrameType.HEADERS);
             stream.receivedStartOfHeaders(headersEndStream);
             closeIdleStreams(streamId);
-            // Count the stream as active. This is a NO-OP if the stream has
-            // already been added to the count of active streams (e.g. trailer
-            // headers). Note that the stream may have been created by an
-            // earlier PRIORITY frame in which case this is the first time it
-            // is counted as active.
-            stream.incrementActiveRemoteStreamCount();
-            if (localSettings.getMaxConcurrentStreams() < activeRemoteStreamCount.get()) {
-                decrementActiveRemoteStreamCount(stream);
-                throw new StreamException(sm.getString("upgradeHandler.tooManyRemoteStreams",
-                        Long.toString(localSettings.getMaxConcurrentStreams())),
-                        Http2Error.REFUSED_STREAM, streamId);
-            }
             return stream;
         } else {
             if (log.isDebugEnabled()) {
@@ -1629,11 +1617,26 @@ public class Http2UpgradeHandler extends AbstractStream implements InternalHttpU
 
 
     @Override
-    public void headersEnd(int streamId) throws ConnectionException {
+    public void headersEnd(int streamId) throws Http2Exception {
         setMaxProcessedStream(streamId);
         Stream stream = getStream(streamId, connectionState.get().isNewStreamAllowed());
         if (stream != null && stream.isActive()) {
             if (stream.receivedEndOfHeaders()) {
+
+                // Count the stream as active once the complete header
+                // block has been received (and decoded so the HPACK state
+                // remains in sync with the client). The call is a NO-OP if
+                // the stream has already been added to the count of active
+                // streams. Note that the stream may have been created by an
+                // earlier PRIORITY frame in which case this is the first
+                // time it is counted as active.
+                stream.incrementActiveRemoteStreamCount();
+                if (localSettings.getMaxConcurrentStreams() < activeRemoteStreamCount.get()) {
+                    decrementActiveRemoteStreamCount(stream);
+                    throw new StreamException(sm.getString("upgradeHandler.tooManyRemoteStreams",
+                            Long.toString(localSettings.getMaxConcurrentStreams())),
+                            Http2Error.REFUSED_STREAM, streamId);
+                }
                 // Valid new stream reduces the overhead count
                 reduceOverheadCount();
                 processStreamOnContainerThread(stream);
