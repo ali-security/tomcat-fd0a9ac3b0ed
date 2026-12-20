@@ -957,4 +957,64 @@ public class TestRewriteValve extends TomcatBaseTest {
             connection.disconnect();
         }
     }
+
+
+    @Test
+    public void testOrCondDoesNotSkipNonOrCond() throws Exception {
+        doTestOrCond("/other", HttpServletResponse.SC_OK);
+    }
+
+
+    @Test
+    public void testOrCondAppliesNonOrCond() throws Exception {
+        doTestOrCond("/admin", HttpServletResponse.SC_FOUND);
+    }
+
+
+    private void doTestOrCond(String request, int expectedStatus) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+
+        RewriteValve rewriteValve = new RewriteValve();
+        ctx.getPipeline().addValve(rewriteValve);
+
+        rewriteValve.setConfiguration(
+                "RewriteCond %{HTTP_HOST} localhost [OR]\n" +
+                        "RewriteCond %{HTTP_HOST} 127.0.0.1\n" +
+                        "RewriteCond %{REQUEST_URI} ^/admin\n" +
+                "RewriteRule ^(.*) /blocked$1 [R]");
+
+        Tomcat.addServlet(ctx, "snoop", new SnoopServlet());
+        ctx.addServletMappingDecoded("/other", "snoop");
+        ctx.addServletMappingDecoded("/admin", "snoop");
+
+        tomcat.start();
+
+        // Do not follow redirects so the [R] response can be observed
+        URL url = new URL("http://localhost:" + getPort() + request);
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setInstanceFollowRedirects(false);
+        try {
+            int rc = connection.getResponseCode();
+            Assert.assertEquals(expectedStatus, rc);
+
+            if (expectedStatus == HttpServletResponse.SC_OK) {
+                ByteChunk res = new ByteChunk();
+                byte[] buf = new byte[2048];
+                int rd;
+                try (java.io.InputStream is = connection.getInputStream()) {
+                    while ((rd = is.read(buf)) > 0) {
+                        res.append(buf, 0, rd);
+                    }
+                }
+                res.setCharset(StandardCharsets.UTF_8);
+                String body = res.toString();
+                Assert.assertTrue(body, body.contains("REQUEST-URI: " + request));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
 }
