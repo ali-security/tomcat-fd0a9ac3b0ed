@@ -563,6 +563,79 @@ public class TestUtf8 {
     }
 
 
+    /*
+     * A supplementary character (encoded with 4 bytes) that does not fit in
+     * the remaining space of the output buffer must trigger an overflow that
+     * leaves the input positioned at the start of that character and the
+     * output positioned after the characters already decoded so that decoding
+     * can make progress once space is available in the output buffer.
+     */
+    @Test
+    public void testHarmonyDecoderSupplementaryOverflowHasArray() {
+        doTestSupplementaryOverflow(false);
+    }
+
+
+    @Test
+    public void testHarmonyDecoderSupplementaryOverflowNotHasArray() {
+        doTestSupplementaryOverflow(true);
+    }
+
+
+    private void doTestSupplementaryOverflow(boolean direct) {
+        // 'A', U+1F600 (encoded with 4 bytes), 'B'
+        byte[] input = new byte[] { (byte) 0x41, (byte) 0xF0, (byte) 0x9F,
+                (byte) 0x98, (byte) 0x80, (byte) 0x42 };
+        String expected = "A😀B";
+
+        ByteBuffer bb;
+        if (direct) {
+            bb = ByteBuffer.allocateDirect(input.length);
+        } else {
+            bb = ByteBuffer.allocate(input.length);
+        }
+        bb.put(input);
+        bb.flip();
+        Assert.assertEquals(Boolean.valueOf(!direct),
+                Boolean.valueOf(bb.hasArray()));
+
+        // Room for 'A' and only one of the two chars of the surrogate pair
+        CharBuffer cb = CharBuffer.allocate(2);
+
+        CharsetDecoder decoder = new Utf8Decoder();
+        decoder.onMalformedInput(CodingErrorAction.REPORT);
+        decoder.onUnmappableCharacter(CodingErrorAction.REPORT);
+
+        CoderResult cr = decoder.decode(bb, cb, true);
+        Assert.assertTrue(cr.isOverflow());
+        // 'A' has been consumed and decoded
+        Assert.assertEquals(1, bb.position());
+        Assert.assertEquals(1, cb.position());
+
+        StringBuilder result = new StringBuilder();
+        cb.flip();
+        result.append(cb);
+        cb.clear();
+
+        int loops = 0;
+        while (true) {
+            cr = decoder.decode(bb, cb, true);
+            Assert.assertFalse(cr.isError());
+            cb.flip();
+            result.append(cb);
+            cb.clear();
+            if (cr.isUnderflow()) {
+                break;
+            }
+            loops++;
+            Assert.assertTrue("Decoder failed to make progress", loops < 10);
+        }
+
+        Assert.assertEquals(expected, result.toString());
+        Assert.assertFalse(bb.hasRemaining());
+    }
+
+
     private void doTest(CharsetDecoder decoder, Utf8TestCase testCase,
             int flags) {
 
